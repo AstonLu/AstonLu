@@ -1,0 +1,613 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Profile</title>
+<style>
+  body { margin: 0; }
+  canvas { display: block; max-width: 100%; height: auto; }
+</style>
+<script src="config.js"></script>
+</head>
+<body>
+<canvas id="c" width="1660" height="600"></canvas>
+<script>
+'use strict';
+window.ready = (async () => {
+  const query = new URLSearchParams(location.search);
+  const mobile = query.get('layout') === 'mobile';
+  const dark = query.get('theme') === 'dark';
+  const name = String(window.CONFIG?.name ?? 'NAME');
+  const subtitle = String(window.CONFIG?.subtitle ?? 'Corporate strategy · Financial services · Taiwan');
+  const steps = ['Vague problem', 'Clear definition', 'Easier to manage'];
+  const bg = dark ? '#0d1117' : '#ffffff';
+  const W = mobile ? 420 : 830, H = mobile ? 460 : 300;
+  const canvas = document.getElementById('c');
+  canvas.width = W * 2;
+  canvas.height = H * 2;
+  canvas.style.width = W + 'px';
+  canvas.setAttribute('aria-label', "Hi, I'm " + name + '. ' + subtitle + '. ' + steps.join('. '));
+  document.body.style.background = bg;
+  const out = canvas.getContext('2d', {alpha: false});
+  out.scale(2, 2);
+
+  // Keep the WebGL viewport local to the sculpture. The exported canvas is opaque.
+  const stage = document.createElement('canvas');
+  const left = mobile ? 0 : 368, top = mobile ? 90 : 0;
+  const w = stage.width = (W - left) * 2, h = stage.height = 600;
+  const gl = stage.getContext('webgl2', {alpha: false, antialias: false, depth: false,
+                                          preserveDrawingBuffer: true});
+  if (!gl) throw new Error('WebGL2 is required for the profile renderer.');
+  const {sin, cos, PI, min, max} = Math;
+  const mix = (a, b, t) => a + (b - a) * t;
+  function smooth(a, b, x) {
+    const u = min(1, max(0, (x-a)/(b-a)));
+    return u*u*(3-2*u);
+  }
+
+  function program(vertex, fragment) {
+    const p = gl.createProgram();
+    for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, '#version 300 es\nprecision highp float;\n' + source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        throw new Error(gl.getShaderInfoLog(shader) + '\n' + source);
+      }
+      gl.attachShader(p, shader);
+      gl.deleteShader(shader);
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const locations = new Map();
+    return {
+      use() { gl.useProgram(p); },
+      loc(key) {
+        if (!locations.has(key)) locations.set(key, gl.getUniformLocation(p, key));
+        return locations.get(key);
+      }
+    };
+  }
+
+  const camera = `
+    uniform mat3 view;
+    uniform vec3 lens; // target height, distance and focal length in pixels
+    uniform vec2 size;
+    vec4 project(vec3 point) {
+      vec3 v = view * (point - vec3(0., lens.x, 0.));
+      float d = lens.y - v.z;
+      return vec4(v.xy * (2. * lens.z / size), d * 1.5 - 25., d);
+    }`;
+  const studio = `
+    uniform float night;
+    vec3 paper() { return mix(vec3(1.), vec3(13.,17.,23.)/255., night); }
+  `;
+  const instances = `
+    layout(location=2) in vec4 body;  // center, rounding radius
+    layout(location=3) in vec4 shape; // half-width, half-height, color, order
+    layout(location=4) in vec4 nearTops;
+  `;
+  const geometry = instances + `
+    layout(location=0) in vec3 corner;
+    layout(location=1) in vec3 normal;
+    vec3 surface() {
+      vec3 extent = shape.xyx;
+      return body.xyz + corner * (extent - body.w) + normal * body.w;
+    }
+  `;
+  // Parallel light rays. Each shadow texel represents a point on the floor.
+  const light = `
+    const vec2 slope = vec2(-.57, -.36);
+    vec3 lightSpace(vec3 p) {
+      return vec3((p.xz - slope * p.y) / 24. + .5, .98 - .09 * p.y);
+    }
+  `;
+  const depth = program(geometry + light + `
+    void main() { gl_Position = vec4(lightSpace(surface()) * 2. - 1., 1.); }
+  `, 'void main() {}');
+
+  const ceramic = program(camera + geometry + `
+    out vec3 world, N, local;
+    flat out vec4 info, neighbors;
+    void main() {
+      world = surface();
+      local = (world - body.xyz) / shape.xyx;
+      N = normal;
+      info = shape;
+      neighbors = nearTops;
+      gl_Position = project(world);
+    }
+  `, studio + light + `
+    uniform highp sampler2DShadow shade;
+    uniform vec3 eye, forwardAxis;
+    uniform float focus;
+    in vec3 world, N, local;
+    flat in vec4 info, neighbors;
+    out vec4 color;
+
+    float shadow(vec3 n, vec3 l) {
+      vec3 uv = lightSpace(world + n * .021);
+      uv.z -= .002 + .003 * (1. - max(0.,dot(n,l)));
+      float s = 0.;
+      for (int j=-1; j<=1; ++j)
+        for (int i=-1; i<=1; ++i)
+          s += texture(shade, uv + vec3(float(i),float(j),0.) * .00115);
+      return s / 9.;
+    }
+    vec3 glaze(float t) {
+      vec3 ice = mix(vec3(.79,.895,.975), vec3(.70,.845,.99), night);
+      vec3 blue = mix(vec3(.25,.545,.845), vec3(.29,.59,.92), night);
+      vec3 ink = mix(vec3(.065,.255,.53), vec3(.10,.345,.665), night);
+      return mix(mix(ice, blue, smoothstep(.02,.67,t)), ink, smoothstep(.50,1.,t));
+    }
+    void main() {
+      vec3 n = normalize(N + .047 * local * info.w);
+      vec3 v = normalize(eye-world);
+      vec3 l = normalize(vec3(slope.x,1.,slope.y));
+      vec3 r = reflect(-v,n);
+      float nl = dot(n,l);
+      float visibility = shadow(n,l);
+      float edge = pow(1. - clamp(dot(n,v),0.,1.), 3.);
+      // Sky occlusion from the four adjacent columns and the ground.
+      vec4 block = smoothstep(vec4(-.35),vec4(.85),neighbors - world.y);
+      vec4 facing = max(vec4(0.),vec4(-n.x,n.x,-n.z,n.z));
+      float cover = dot(block, .055 + .72*facing*facing) * info.w;
+      float foot = exp(-world.y*4.) * (1.-max(n.y,0.));
+      float ao = (1.-.32*cover) * (1.-.31*foot);
+      vec3 base = glaze(info.z);
+      float sky = .5+.5*n.y;
+      float fill = .46 + .34*sky + .105*max(n.x,0.);
+      float key = .33*max(nl,0.)*visibility;
+      vec3 rgb = base * (fill + key) * ao;
+      rgb += vec3(.035,.064,.096)*max(-n.y,0.)*ao*(1.-.55*night);
+      // Large overhead silk, vertical strip and a small bright catchlight.
+      float silk = smoothstep(.63,.97,r.y) * (.4+.6*smoothstep(-.9,.1,-r.x));
+      float strip = smoothstep(.78,.99,r.x) * (1.-smoothstep(.22,.78,abs(r.y-.12)));
+      float spec = max(0.,dot(r,normalize(vec3(-.73,.64,.30))));
+      float windowLight = .22*pow(spec,12.) + .48*smoothstep(.94,.993,spec);
+      float panel = smoothstep(.63,1.,r.z) * smoothstep(-.75,.65,local.y);
+      float reflection = .25*silk + .38*strip + windowLight + edge*(.25+.26*sky)
+                         + .135*panel*info.w;
+      reflection *= (.52+.48*visibility)*ao;
+      rgb = mix(rgb, vec3(.955,.987,1.), min(.94, reflection));
+      float z = dot(world,forwardAxis) - focus;
+      float blur = smoothstep(1.25,6.7,abs(z)) * mix(.98,.48,info.w);
+      color = vec4(rgb, blur);
+    }
+  `);
+
+  // Each body casts a broad penumbra and a tighter footprint. The ground
+  // already contains the studio backdrop; keep its circle of confusion zero.
+  const shadows = program(camera + instances + light + `
+    out vec2 offset;
+    flat out vec4 params;
+    void main() {
+      vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.;
+      float lift = max(0.,body.y-shape.y);
+      float spread = shape.x + .42*lift + .22*shape.y;
+      offset = q * (3.*spread + .65*shape.y) - slope*lift;
+      params = vec4(shape.x,shape.y,lift,spread);
+      gl_Position = project(vec3(body.x+offset.x,0.,body.z+offset.y));
+    }
+  `, studio + light + `
+    in vec2 offset;
+    flat in vec4 params;
+    out vec4 color;
+    void main() {
+      float radius = params.x, lift = params.z;
+      vec2 penumbra = (offset + slope*(lift+.56*params.y))/params.w;
+      float soft = exp(-.96*dot(penumbra,penumbra)) * .22 * radius / (params.w*(1.+.68*lift));
+      vec2 d = max(abs(offset) - radius*.68,vec2(0.));
+      float contact = exp(-dot(d,d)/(.049+.11*lift) - 3.*lift);
+      color = vec4(mix(vec3(.115,.255,.445),vec3(.012,.023,.044),night),
+                   soft + .34*contact);
+    }
+  `);
+  const screen = `
+    out vec2 uv;
+    void main() {
+      uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+      gl_Position = vec4(uv * 2. - 1.,0.,1.);
+    }`;
+  const ground = program(screen, studio + `
+    in vec2 uv;
+    uniform float horizon;
+    out vec4 color;
+    void main() {
+      vec2 q = (uv - vec2(.52,horizon)) * vec2(3.4,5.);
+      float bounce = exp(-dot(q,q));
+      color = vec4(paper() + mix(vec3(-.058,-.031,-.009),vec3(.067,.102,.15),night)*bounce,0.);
+    }
+  `);
+  const finish = program(screen, studio + `
+    in vec2 uv;
+    uniform sampler2D frame;
+    uniform vec2 texel;
+    uniform float mobile;
+    out vec4 color;
+    const vec2 ring[8] = vec2[8](vec2(1,0),vec2(.707,.707),vec2(0,1),vec2(-.707,.707),
+                                 vec2(-1,0),vec2(-.707,-.707),vec2(0,-1),vec2(.707,-.707));
+    void main() {
+      vec4 center = texture(frame,uv);
+      vec3 sum = center.rgb;
+      float weight = 1.;
+      // Fixed, symmetric taps for temporally stable, depth-dependent defocus.
+      for (int i=0;i<8;++i) {
+        vec2 delta = ring[i]*texel;
+        vec4 a = texture(frame,uv+delta*1.45);
+        vec4 b = texture(frame,uv+delta*3.15);
+        float wa = .76*smoothstep(.02,.52,max(a.a,center.a));
+        float wb = .43*smoothstep(.36,.99,max(b.a,center.a));
+        sum += wa*a.rgb + wb*b.rgb;
+        weight += wa+wb;
+      }
+      vec2 inset = min(uv,1.-uv);
+      float mask = smoothstep(0.,.085,inset.y) * smoothstep(0.,.072,inset.x);
+      mask *= mix(smoothstep(.018,.09,uv.x),1.,mobile);
+      color = vec4(mix(paper(),sum/weight,mask),1.);
+    }
+  `);
+
+  // Six patches of a subdivided cube. Duplicated zero coordinates form the
+  // straight sections between octants as the sphere stretches into a column.
+  const vertices = [], indices = [];
+  const divisions = 4, count = (divisions+1)*2;
+  function coord(i) {
+    const t = i <= divisions ? i-divisions : i-divisions-1;
+    return Math.tan(t*PI/(4*divisions));
+  }
+  for (let axis=0; axis<3; axis++) for (const sign of [-1,1]) {
+    const a=(axis+1)%3, b=(axis+2)%3;
+    for (let j=0; j<count; j++) for (let i=0; i<count; i++) {
+      const normal = [], corner = [];
+      normal[axis] = corner[axis] = sign;
+      normal[a] = coord(i);
+      normal[b] = coord(j);
+      corner[a] = i<=divisions ? -1 : 1;
+      corner[b] = j<=divisions ? -1 : 1;
+      const length = Math.hypot(...normal);
+      const k = vertices.length/6;
+      vertices.push(...corner,...normal.map(x=>x/length));
+      if (i && j) {
+        const p=k-count-1, q=k-count, s=k-1;
+        if (sign>0) indices.push(p,q,k,p,k,s);
+        else indices.push(p,k,q,p,s,k);
+      }
+    }
+  }
+
+  const cols=12, rows=7, total=cols*rows;
+  const data = new Float32Array(total*12);
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  function buffer(target, values, usage) {
+    const id=gl.createBuffer();
+    gl.bindBuffer(target,id);
+    gl.bufferData(target,values,usage);
+    return id;
+  }
+  function attribute(i,n,stride,start,divisor) {
+    gl.enableVertexAttribArray(i);
+    gl.vertexAttribPointer(i,n,gl.FLOAT,false,stride*4,start*4);
+    gl.vertexAttribDivisor(i,divisor);
+  }
+  buffer(gl.ARRAY_BUFFER,new Float32Array(vertices),gl.STATIC_DRAW);
+  attribute(0,3,6,0,0);
+  attribute(1,3,6,3,0);
+  buffer(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW);
+  const bodies=buffer(gl.ARRAY_BUFFER,data.byteLength,gl.DYNAMIC_DRAW);
+  for (let i=0;i<3;i++) attribute(i+2,4,12,i*4,1);
+  gl.bindVertexArray(null);
+
+  function framebuffer() {
+    const id=gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER,id);
+    return id;
+  }
+  function checkTarget() {
+    const status=gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    if (status!==gl.FRAMEBUFFER_COMPLETE) throw new Error('Incomplete target '+status);
+  }
+  function texture(unit,format,width,height,point) {
+    gl.activeTexture(gl.TEXTURE0+unit);
+    const id=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,id);
+    gl.texStorage2D(gl.TEXTURE_2D,1,format,width,height);
+    for (const key of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])
+      gl.texParameteri(gl.TEXTURE_2D,key,gl.LINEAR);
+    for (const key of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])
+      gl.texParameteri(gl.TEXTURE_2D,key,gl.CLAMP_TO_EDGE);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,point,gl.TEXTURE_2D,id,0);
+  }
+  const mapSize=1024, sun=framebuffer();
+  texture(0,gl.DEPTH_COMPONENT24,mapSize,mapSize,gl.DEPTH_ATTACHMENT);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE);
+  gl.drawBuffers([gl.NONE]);
+  gl.readBuffer(gl.NONE);
+  checkTarget();
+  const resolved=framebuffer();
+  texture(1,gl.RGBA8,w,h,gl.COLOR_ATTACHMENT0);
+  checkTarget();
+  const msaa=framebuffer();
+  const samples=min(4,gl.getParameter(gl.MAX_SAMPLES));
+  for (const [format,point] of [[gl.RGBA8,gl.COLOR_ATTACHMENT0],[gl.DEPTH_COMPONENT24,gl.DEPTH_ATTACHMENT]]) {
+    const id=gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER,id);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER,samples,format,w,h);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER,point,gl.RENDERBUFFER,id);
+  }
+  checkTarget();
+  gl.disable(gl.DITHER);
+  for (const p of [ground,shadows,ceramic,finish]) {
+    p.use();
+    gl.uniform1f(p.loc('night'),Number(dark));
+  }
+  ceramic.use();
+  gl.uniform1i(ceramic.loc('shade'),0);
+  finish.use();
+  gl.uniform1i(finish.loc('frame'),1);
+  gl.uniform2f(finish.loc('texel'),1/w,1/h);
+  gl.uniform1f(finish.loc('mobile'),Number(mobile));
+
+  // Generate a well-spaced volume once. The animation samples this immutable
+  // rest pose directly, including when the encoder seeks backwards in time.
+  let seed=1587;
+  function random() {
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    return seed/4294967296;
+  }
+  const beads=[];
+  for (let i=0;i<total;i++) {
+    const r=.115+.49*random()**1.65;
+    let best, score=-Infinity;
+    for (let k=0;k<24;k++) {
+      const x=(random()-.5)*13.2, y=(random()-.5)*5.8, z=(random()-.5)*8.8;
+      const volume=(x/7.6)**2+(y/3.4)**2+(z/5.3)**2;
+      let space=1.4-2.5*max(0,volume-.85);
+      for (const p of beads)
+        space=min(space,Math.hypot(x-p.x,y-p.y,z-p.z)-r-p.r);
+      if (space>score) { score=space; best={x,y,z,r}; }
+    }
+    beads.push({...best, phase:random()*2*PI, tint:random(), lag:random()});
+  }
+  beads.sort((a,b)=>a.x-b.x);
+  const particles=[];
+  for (let col=0;col<cols;col++) {
+    const slice=beads.slice(col*rows,col*rows+rows).sort((a,b)=>a.z-b.z);
+    slice.forEach((p,row)=>{
+      const u=col/(cols-1), v=row/(rows-1);
+      p.gx=col-5.5;
+      p.gz=row-3;
+      p.sortDelay=.83*u+.46*p.lag+.17*v;
+      p.riseDelay=1.12*u+.36*(1-v)+.18*p.lag;
+      p.liftDelay=.77*(1-u)+.26*v+.21*p.lag;
+      p.tone=.09+.77*u+.10*(1-v)+.065*(p.tint-.5);
+      particles.push(p);
+    });
+  }
+  function pose(t, ang) {
+    let ordered=0, raised=0;
+    particles.forEach((p,i)=>{
+      const lock=smooth(1.02+p.sortDelay,3.38+p.sortDelay,t);
+      const release=smooth(8.89+p.liftDelay,10.86+p.liftDelay,t);
+      const order=lock*(1-release);
+      const rise=smooth(4.91+p.riseDelay,6.56+p.riseDelay,t);
+      const bar=rise*(1-smooth(8.77+p.liftDelay,10.14+p.liftDelay,t));
+      ordered+=order;
+      raised+=bar;
+      // Bend and roll the cloud with two travelling waves. Only integer
+      // harmonics of ang are used, so velocity also matches across the seam.
+      const a=ang+p.x*.49+p.z*.21;
+      const twist=.33*sin(a) + .16*cos(2*ang+p.phase);
+      const cy=p.y*cos(twist)-p.z*sin(twist);
+      const cz=p.z*cos(twist)+p.y*sin(twist);
+      const cloudX=p.x+.59*sin(ang+p.phase)+.42*cos(2*ang+p.z*.51);
+      const cloudY=max(p.r+.13,3.74+cy+.48*sin(a+.8)+.32*sin(2*ang+p.phase));
+      const cloudZ=cz+.67*cos(a+p.y)+.31*sin(ang+p.phase);
+      const curve=order*(1-order)*4;
+      // Draw the columns inwards before allowing the beads to drift sideways.
+      const align=lock*(1-release*smooth(.12,.87,release));
+      const sweep=4*align*(1-align)*(1-2*release);
+      const x=mix(cloudX,p.gx,align)+sweep*(.32*p.z+.54*sin(p.phase));
+      const z=mix(cloudZ,p.gz,align)-sweep*(.23*p.x+.68*cos(p.phase));
+      const u=(p.gx+5.5)/11, v=(p.gz+3)/6;
+      const ridge=.68+.32*(1-v)+.085*sin(4.8*v+u*5+ang)+.055*cos(9*u-2*ang);
+      const height=(.24+4.65*u**1.42)*ridge;
+      const width=mix(p.r,.342,order)+.062*bar-.066*curve;
+      const half=width+.5*height*bar;
+      const round=mix(width,.105,smooth(.02,.93,bar));
+      const y=half+(1-order)*(cloudY-p.r)+curve*(.38+.26*cos(a));
+      const tone=mix(.05+.94*p.tint,p.tone,order);
+      data.set([x,y,z,round,width,half,tone,order],i*12);
+    });
+    // Resolve close approaches locally, starting from the analytic pose on
+    // every call. Never feed a previously rendered frame back into the motion.
+    if (ordered<total) separateBeads();
+    for (let i=0;i<total;i++) {
+      const row=i%rows;
+      const neighbor=j=>j<0||j>=total ? -2 : (data[j*12+1]+data[j*12+5])*data[j*12+7];
+      data.set([neighbor(i-rows),neighbor(i+rows),row?neighbor(i-1):-2,
+                row<rows-1?neighbor(i+1):-2],12*i+8);
+    }
+    return [ordered/total,raised/total];
+  }
+
+  function separateBeads() {
+    // Signed distance between the intervals inside the two rounded surfaces.
+    function gap(delta, extent) {
+      return Math.sign(delta)*max(0,Math.abs(delta)-extent);
+    }
+    for (let pass=0;pass<3;pass++) {
+      for (let i=0;i<data.length;i+=12) for (let j=0;j<i;j+=12) {
+        const radii=data[i+3]+data[j+3], reach=radii+.025;
+        const side=data[i+4]+data[j+4]-radii;
+        const dx=gap(data[i]-data[j],side), dz=gap(data[i+2]-data[j+2],side);
+        if (Math.abs(dx)>=reach || Math.abs(dz)>=reach) continue;
+        const dy=gap(data[i+1]-data[j+1],data[i+5]+data[j+5]-radii);
+        const distance=Math.hypot(dx,dy,dz);
+        if (distance>=reach || distance<.001) continue;
+        const push=.5*(reach-distance)/distance;
+        data[i]+=dx*push;
+        data[j]-=dx*push;
+        data[i+1]=max(data[i+5],data[i+1]+dy*push);
+        data[j+1]=max(data[j+5],data[j+1]-dy*push);
+        data[i+2]+=dz*push;
+        data[j+2]-=dz*push;
+      }
+    }
+  }
+
+  function sculpture(t) {
+    const angle=t*PI/6;
+    const [order,bars]=pose(t,angle);
+    const yaw=-.398-.167*sin(angle-.46);
+    const pitch=.303+.056*sin(angle+.36)+.405*order-.272*bars;
+    const sy=sin(yaw), cy=cos(yaw), sp=sin(pitch), cp=cos(pitch);
+    const axis=[sy*cp,sp,cy*cp];
+    const view=new Float32Array([cy,-sy*sp,axis[0], 0,cp,sp, -sy,-cy*sp,axis[2]]);
+    const target=mix(3.84,-.09,order)+2.45*bars**3;
+    const distance=31+1.23*cos(angle+.38);
+    const scale=(mobile?24.65:26.4)*(1+.047*order-.009*bars+.025*sin(angle));
+    function setCamera(p) {
+      p.use();
+      gl.uniformMatrix3fv(p.loc('view'),false,view);
+      gl.uniform2f(p.loc('size'),w,h);
+      gl.uniform3f(p.loc('lens'),target,distance,2*distance*scale);
+    }
+    function drawBodies() {
+      gl.drawElementsInstanced(gl.TRIANGLES,indices.length,gl.UNSIGNED_SHORT,0,total);
+    }
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER,bodies);
+    gl.bufferSubData(gl.ARRAY_BUFFER,0,data);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,sun);
+    gl.viewport(0,0,mapSize,mapSize);
+    gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    depth.use();
+    drawBodies();
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER,msaa);
+    gl.viewport(0,0,w,h);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.disable(gl.DEPTH_TEST);
+    gl.bindVertexArray(null);
+    ground.use();
+    gl.uniform1f(ground.loc('horizon'),.5-target*cp*scale/300);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.bindVertexArray(vao);
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE);
+    setCamera(shadows);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,total);
+    gl.disable(gl.BLEND);
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+    setCamera(ceramic);
+    gl.uniform3f(ceramic.loc('eye'),axis[0]*distance,target+sp*distance,axis[2]*distance);
+    gl.uniform3f(ceramic.loc('forwardAxis'),...axis);
+    gl.uniform1f(ceramic.loc('focus'),sp*target+.6+.44*sin(angle));
+    drawBodies();
+
+    gl.bindVertexArray(null);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolved);
+    gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    finish.use();
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    out.drawImage(stage,left,top,w/2,h/2);
+  }
+
+  const margin=mobile?22:26, span=mobile?376:358;
+  const family='-apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif';
+  function font(size,weight,tracking=0) {
+    out.font=weight+' '+size+'px '+family;
+    out.letterSpacing=tracking+'px';
+  }
+  function width(text) { return out.measureText(text).width; }
+  function heading() {
+    const intro="Hi, I'm ";
+    const baseline=mobile?54:123;
+    let size=mobile?43:48;
+    font(size,750,-.042*size);
+    size*=min(1,(span-8)/(width(intro)+width(name)));
+    font(size,750,-.042*size);
+    const x=margin+width(intro), length=width(name);
+    if (length) {
+      out.save();
+      out.translate(x+length/2,baseline-size*.16);
+      out.rotate(-.026);
+      out.fillStyle=dark?'#1a416a':'#d9ebff';
+      out.beginPath();
+      out.roundRect(-length/2-4,-.196*size,length+8,.392*size,2);
+      out.fill();
+      out.restore();
+    }
+    out.fillStyle=dark?'#f0f5fb':'#122235';
+    out.fillText(intro,margin,baseline);
+    out.fillStyle=dark?'#aed6ff':'#215898';
+    out.fillText(name,x,baseline);
+    font(15.5,450,-.12);
+    out.fillStyle=dark?'#a3b3c6':'#516379';
+    out.fillText(subtitle,margin,mobile?82:158,span);
+  }
+
+  function timeline(t) {
+    const y=mobile?401:215;
+    const stops=[0,3.35,6.84,10.78];
+    const active=dark?'#91c6ff':'#215898';
+    const quiet=dark?'#9bacbf':'#627287';
+    const track=dark?'#2b3849':'#dce6f1';
+    font(mobile?13:12.5,600,-.13);
+    const widths=steps.map(width);
+    const gap=(span-widths.reduce((sum,x)=>sum+x,0))/2;
+    const reset=smooth(stops[3],12,t);
+    let x=margin;
+    steps.forEach((text,i)=>{
+      const start=x-(i?gap/2-3:0);
+      const end=x+widths[i]+(i<2?gap/2-3:0);
+      const progress=min(1,max(0,(t-stops[i])/(stops[i+1]-stops[i])));
+      const fadeIn=i?smooth(stops[i]-.42,stops[i]+.42,t):1;
+      const fadeOut=smooth(stops[i+1]-.42,stops[i+1]+.42,t);
+      const emphasis=fadeIn*(1-fadeOut)+(i===0?fadeOut*smooth(10.36,11.20,t):0);
+      out.fillStyle=track;
+      out.fillRect(start,y,end-start,2);
+      out.fillStyle=active;
+      const tail=max(start,margin+span*reset);
+      out.fillRect(tail,y,max(0,mix(start,end,progress)-tail),2);
+      out.fillStyle=quiet;
+      out.fillText(text,x,y+24);
+      out.globalAlpha=emphasis;
+      out.fillStyle=active;
+      out.fillText(text,x,y+24);
+      out.globalAlpha=1;
+      x+=widths[i]+gap;
+    });
+  }
+  function renderFrame(seconds) {
+    const t=seconds-12*Math.floor(seconds/12);
+    out.fillStyle=bg;
+    out.fillRect(0,0,W,H);
+    sculpture(t);
+    heading();
+    timeline(t);
+  }
+  window.renderFrame=renderFrame;
+  renderFrame(0);
+  if (query.get('capture')!=='1') {
+    let start;
+    function play(now) {
+      if (start===undefined) start=now;
+      renderFrame((now-start)/1000);
+      requestAnimationFrame(play);
+    }
+    requestAnimationFrame(play);
+  }
+})();
+</script>
+</body>
+</html>

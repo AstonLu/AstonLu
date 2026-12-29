@@ -1,0 +1,70 @@
+[
+ {
+  "url": "https://fi.astonlu.com/",
+  "out": "pages/fi-1.png",
+  "js": "window.scrollTo(0,150)"
+ },
+ {
+  "url": "https://fi.astonlu.com/industry",
+  "out": "pages/fi-2.png"
+ },
+ {
+  "url": "https://fi.astonlu.com/companies/fubon-fhc",
+  "out": "pages/fi-3.png"
+ },
+ {
+  "url": "https://fin-ai.astonlu.com/",
+  "out": "pages/fin-ai-1.png"
+ },
+ {
+  "url": "https://fin-ai.astonlu.com/daily",
+  "out": "pages/fin-ai-2.png"
+ },
+ {
+  "url": "https://tokenburn.astonlu.com/",
+  "out": "pages/tokenburn-1.png",
+  "after": 6000
+ },
+ {
+  "url": "https://tokenburn.astonlu.com/",
+  "out": "pages/tokenburn-3.png",
+  "js": "window.scrollTo(0,document.body.scrollHeight*0.62)",
+  "after": 6000
+ },
+ {
+  "url": "https://mappetite.astonlu.com/",
+  "out": "pages/mappetite-1.png"
+ },
+ {
+  "url": "https://mappetite.astonlu.com/filter",
+  "out": "pages/mappetite-2.png"
+ },
+ {
+  "url": "https://mappetite.astonlu.com/draw",
+  "out": "pages/mappetite-3.png"
+ },
+ {
+  "url": "https://bezel.astonlu.com/",
+  "out": "pages/bezel-1.png"
+ },
+ {
+  "url": "https://bezel.astonlu.com/",
+  "out": "pages/bezel-2.png",
+  "js": "(async()=>{const c=t=>[...document.querySelectorAll('button,a,[role=tab],[role=option],[role=menuitem],li,label')].filter(e=>e.textContent.trim().includes(t)).pop();c('iPhone 18 Pro')?.click();await new Promise(r=>setTimeout(r,1200));c('MacBook Air 13')?.click();})()"
+ },
+ {
+  "url": "https://bezel.astonlu.com/",
+  "out": "pages/bezel-3.png",
+  "js": "(async()=>{const c=t=>[...document.querySelectorAll('button,a,[role=tab],[role=option],[role=menuitem],li,label')].filter(e=>e.textContent.trim().includes(t)).pop();c('iPhone 18 Pro')?.click();await new Promise(r=>setTimeout(r,1200));c('iPad Pro 11')?.click();})()"
+ },
+ {
+  "url": "https://peek.astonlu.com/",
+  "out": "pages/peek-1.png",
+  "js": "[...document.querySelectorAll('button,a')].find(e=>e.textContent.includes('分享中'))?.remove()"
+ },
+ {
+  "url": "https://peek.astonlu.com/",
+  "out": "pages/peek-2.png",
+  "js": "[...document.querySelectorAll('button,a')].find(e=>e.textContent.includes('分享中'))?.remove();[...document.querySelectorAll('button,a,[role=tab],li,label')].find(e=>e.textContent.trim().includes('改用貼上程式碼'))?.click()"
+ }
+]
